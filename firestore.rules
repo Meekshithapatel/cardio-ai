@@ -1,0 +1,232 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Reusable Hardened Primitives ----
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // ---- Entity Validation Blueprints ----
+    function isValidUserProfile(data) {
+      return data is map
+        && data.keys().hasAll(['uid', 'email', 'displayName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'organization', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid == request.auth.uid
+        && data.uid.matches('^[a-zA-Z0-9_-]+$')
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && (!('organization' in data) || (data.organization is string && data.organization.size() <= 120))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidClinicalInputs(inputs) {
+      return inputs is map
+        && inputs.keys().hasAll([
+          'age', 'sex', 'chestPainType', 'restingBP', 'cholesterol',
+          'fastingBS', 'restingECG', 'maxHR', 'exerciseAngina', 'oldpeak', 'stSlope'
+        ])
+        && inputs.keys().hasOnly([
+          'age', 'sex', 'chestPainType', 'restingBP', 'cholesterol',
+          'fastingBS', 'restingECG', 'maxHR', 'exerciseAngina', 'oldpeak', 'stSlope'
+        ])
+        && inputs.age is number && inputs.age >= 18 && inputs.age <= 120
+        && inputs.sex in ['M', 'F']
+        && inputs.chestPainType in ['TA', 'ATA', 'NAP', 'ASY']
+        && inputs.restingBP is number && inputs.restingBP >= 60 && inputs.restingBP <= 260
+        && inputs.cholesterol is number && inputs.cholesterol >= 0 && inputs.cholesterol <= 700
+        && inputs.fastingBS in [0, 1]
+        && inputs.restingECG in ['Normal', 'ST', 'LVH']
+        && inputs.maxHR is number && inputs.maxHR >= 50 && inputs.maxHR <= 250
+        && inputs.exerciseAngina in ['Y', 'N']
+        && inputs.oldpeak is number && inputs.oldpeak >= -3 && inputs.oldpeak <= 10
+        && inputs.stSlope in ['Up', 'Flat', 'Down'];
+    }
+
+    function isValidPredictionRecord(data) {
+      return data is map
+        && data.keys().hasAll([
+          'ownerId', 'inputs', 'probability', 'baseProbability',
+          'prediction', 'predictionLabel', 'riskCategory',
+          'modelKey', 'modelName', 'shapValues', 'summaryText', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'patientLabel', 'inputs', 'probability', 'baseProbability',
+          'prediction', 'predictionLabel', 'riskCategory',
+          'modelKey', 'modelName', 'shapValues', 'summaryText', 'createdAt'
+        ])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.ownerId == request.auth.uid
+        && data.ownerId.matches('^[a-zA-Z0-9_-]+$')
+        && (!('patientLabel' in data) || (data.patientLabel is string && data.patientLabel.size() <= 80))
+        && isValidClinicalInputs(data.inputs)
+        && data.probability is number && data.probability >= 0 && data.probability <= 1
+        && data.baseProbability is number && data.baseProbability >= 0 && data.baseProbability <= 1
+        && data.prediction in [0, 1]
+        && data.predictionLabel is string && data.predictionLabel.size() >= 1 && data.predictionLabel.size() <= 80
+        && data.riskCategory in ['Low', 'Moderate', 'High']
+        && data.modelKey in ['logistic_regression', 'random_forest', 'svm']
+        && data.modelName is string && data.modelName.size() >= 1 && data.modelName.size() <= 80
+        && data.shapValues is list && data.shapValues.size() >= 1 && data.shapValues.size() <= 11
+        && data.shapValues[0] is map
+        && data.summaryText is string && data.summaryText.size() >= 1 && data.summaryText.size() <= 1200
+        && data.createdAt is timestamp;
+    }
+
+    // ---- Users Collection (PII Strictly Isolated to Owner) ----
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'organization', 'email', 'updatedAt']);
+      allow delete: if isVerified() && isValidId(userId) && isOwner(userId);
+    }
+
+    // ---- Predictions Collection (Owner-Scoped Clinical Assessments) ----
+    match /predictions/{predictionId} {
+      allow get: if isValidId(predictionId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified()
+        && isValidId(predictionId)
+        && isValidPredictionRecord(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if isVerified()
+        && isValidId(predictionId)
+        && existing().ownerId == request.auth.uid
+        && isValidPredictionRecord(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['patientLabel']);
+      allow delete: if isVerified() && isValidId(predictionId) && existing().ownerId == request.auth.uid;
+    }
+
+    // ---- Bulk Upload Validation Blueprints ----
+    function isValidBulkUpload(data) {
+      return data is map
+        && data.keys().hasAll([
+          'ownerId', 'fileName', 'modelKey', 'modelName',
+          'totalPatients', 'lowCount', 'moderateCount', 'highCount',
+          'avgProbability', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'fileName', 'modelKey', 'modelName',
+          'totalPatients', 'lowCount', 'moderateCount', 'highCount',
+          'avgProbability', 'createdAt'
+        ])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.ownerId == request.auth.uid
+        && data.ownerId.matches('^[a-zA-Z0-9_-]+$')
+        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 160
+        && data.modelKey in ['logistic_regression', 'random_forest', 'svm']
+        && data.modelName is string && data.modelName.size() >= 1 && data.modelName.size() <= 80
+        && data.totalPatients is number && data.totalPatients >= 1 && data.totalPatients <= 500
+        && data.lowCount is number && data.lowCount >= 0 && data.lowCount <= 500
+        && data.moderateCount is number && data.moderateCount >= 0 && data.moderateCount <= 500
+        && data.highCount is number && data.highCount >= 0 && data.highCount <= 500
+        && data.avgProbability is number && data.avgProbability >= 0 && data.avgProbability <= 1
+        && data.createdAt is timestamp;
+    }
+
+    function isValidBulkPatient(data) {
+      return data is map
+        && data.keys().hasAll([
+          'ownerId', 'rowNumber', 'patientId', 'inputs', 'probability',
+          'baseProbability', 'prediction', 'predictionLabel', 'riskCategory',
+          'modelKey', 'modelName', 'shapValues', 'summaryText', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'rowNumber', 'patientId', 'inputs', 'probability',
+          'baseProbability', 'prediction', 'predictionLabel', 'riskCategory',
+          'modelKey', 'modelName', 'shapValues', 'summaryText', 'createdAt'
+        ])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.ownerId == request.auth.uid
+        && data.ownerId.matches('^[a-zA-Z0-9_-]+$')
+        && data.rowNumber is number && data.rowNumber >= 1 && data.rowNumber <= 10000
+        && data.patientId is string && data.patientId.size() >= 1 && data.patientId.size() <= 60
+        && isValidClinicalInputs(data.inputs)
+        && data.probability is number && data.probability >= 0 && data.probability <= 1
+        && data.baseProbability is number && data.baseProbability >= 0 && data.baseProbability <= 1
+        && data.prediction in [0, 1]
+        && data.predictionLabel is string && data.predictionLabel.size() >= 1 && data.predictionLabel.size() <= 80
+        && data.riskCategory in ['Low', 'Moderate', 'High']
+        && data.modelKey in ['logistic_regression', 'random_forest', 'svm']
+        && data.modelName is string && data.modelName.size() >= 1 && data.modelName.size() <= 80
+        && data.shapValues is list && data.shapValues.size() >= 1 && data.shapValues.size() <= 11
+        && data.shapValues[0] is map
+        && data.summaryText is string && data.summaryText.size() >= 1 && data.summaryText.size() <= 1200
+        && data.createdAt is timestamp;
+    }
+
+    // ---- Bulk Uploads Collection (Owner-Scoped) ----
+    match /bulkUploads/{uploadId} {
+      allow get: if isValidId(uploadId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified()
+        && isValidId(uploadId)
+        && isValidBulkUpload(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isVerified() && isValidId(uploadId) && existing().ownerId == request.auth.uid;
+
+      // Subcollection: Individual patient predictions under each bulk upload
+      match /patients/{patientDocId} {
+        allow get: if isValidId(uploadId)
+          && isValidId(patientDocId)
+          && isSignedIn()
+          && existing().ownerId == request.auth.uid
+          && get(/databases/$(database)/documents/bulkUploads/$(uploadId)).data.ownerId == request.auth.uid;
+        allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerified()
+          && isValidId(uploadId)
+          && isValidId(patientDocId)
+          && isValidBulkPatient(incoming())
+          && incoming().createdAt == request.time
+          && getAfter(/databases/$(database)/documents/bulkUploads/$(uploadId)).data.ownerId == request.auth.uid;
+        allow update: if false;
+        allow delete: if isVerified()
+          && isValidId(uploadId)
+          && isValidId(patientDocId)
+          && existing().ownerId == request.auth.uid;
+      }
+    }
+  }
+}

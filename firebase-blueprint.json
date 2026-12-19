@@ -1,0 +1,288 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile stored privately per user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Authentication user UID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "User email address.",
+          "maxLength": 160
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User full name or display label.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "organization": {
+          "type": "string",
+          "description": "Optional academic institution or department.",
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp."
+        }
+      },
+      "required": ["uid", "email", "displayName", "createdAt", "updatedAt"]
+    },
+    "PredictionRecord": {
+      "title": "PredictionRecord",
+      "description": "Heart disease risk prediction output with inputs and SHAP feature attributions.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "patientLabel": {
+          "type": "string",
+          "description": "Optional short label for the assessment.",
+          "maxLength": 80
+        },
+        "inputs": {
+          "type": "object",
+          "description": "Clinical input features (11 parameters)."
+        },
+        "probability": {
+          "type": "number",
+          "description": "Predicted risk probability between 0 and 1."
+        },
+        "baseProbability": {
+          "type": "number",
+          "description": "Model baseline expected probability between 0 and 1."
+        },
+        "prediction": {
+          "type": "number",
+          "enum": [0, 1],
+          "description": "Binary classification output (0 = lower risk, 1 = elevated risk)."
+        },
+        "predictionLabel": {
+          "type": "string",
+          "description": "Human-readable prediction summary.",
+          "maxLength": 80
+        },
+        "riskCategory": {
+          "type": "string",
+          "enum": ["Low", "Moderate", "High"],
+          "description": "Risk category derived from probability."
+        },
+        "modelKey": {
+          "type": "string",
+          "enum": ["logistic_regression", "random_forest", "svm"],
+          "description": "Identifier of the ML model used."
+        },
+        "modelName": {
+          "type": "string",
+          "description": "Display name of the ML model used.",
+          "maxLength": 80
+        },
+        "shapValues": {
+          "type": "array",
+          "description": "Ordered list of 11 SHAP feature contribution entries."
+        },
+        "summaryText": {
+          "type": "string",
+          "description": "Plain-language explanation of the prediction.",
+          "maxLength": 1200
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "inputs",
+        "probability",
+        "baseProbability",
+        "prediction",
+        "predictionLabel",
+        "riskCategory",
+        "modelKey",
+        "modelName",
+        "shapValues",
+        "summaryText",
+        "createdAt"
+      ]
+    },
+    "BulkUpload": {
+      "title": "BulkUpload",
+      "description": "Metadata summary for a bulk CSV/Excel patient prediction upload.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "fileName": {
+          "type": "string",
+          "description": "Original uploaded CSV/Excel file name.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "modelKey": {
+          "type": "string",
+          "enum": ["logistic_regression", "random_forest", "svm"],
+          "description": "Identifier of the ML model used."
+        },
+        "modelName": {
+          "type": "string",
+          "description": "Display name of the ML model used.",
+          "maxLength": 80
+        },
+        "totalPatients": {
+          "type": "number",
+          "description": "Number of valid patients processed."
+        },
+        "lowCount": {
+          "type": "number",
+          "description": "Count of low-risk patients."
+        },
+        "moderateCount": {
+          "type": "number",
+          "description": "Count of moderate-risk patients."
+        },
+        "highCount": {
+          "type": "number",
+          "description": "Count of high-risk patients."
+        },
+        "avgProbability": {
+          "type": "number",
+          "description": "Mean predicted risk probability across the uploaded batch."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "fileName",
+        "modelKey",
+        "modelName",
+        "totalPatients",
+        "lowCount",
+        "moderateCount",
+        "highCount",
+        "avgProbability",
+        "createdAt"
+      ]
+    },
+    "BulkPatientPrediction": {
+      "title": "BulkPatientPrediction",
+      "description": "Individual patient prediction belonging to a bulk upload batch.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "rowNumber": {
+          "type": "number"
+        },
+        "patientId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "inputs": {
+          "type": "object"
+        },
+        "probability": {
+          "type": "number"
+        },
+        "baseProbability": {
+          "type": "number"
+        },
+        "prediction": {
+          "type": "number",
+          "enum": [0, 1]
+        },
+        "predictionLabel": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "riskCategory": {
+          "type": "string",
+          "enum": ["Low", "Moderate", "High"]
+        },
+        "modelKey": {
+          "type": "string",
+          "enum": ["logistic_regression", "random_forest", "svm"]
+        },
+        "modelName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "shapValues": {
+          "type": "array"
+        },
+        "summaryText": {
+          "type": "string",
+          "maxLength": 1200
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "rowNumber",
+        "patientId",
+        "inputs",
+        "probability",
+        "baseProbability",
+        "prediction",
+        "predictionLabel",
+        "riskCategory",
+        "modelKey",
+        "modelName",
+        "shapValues",
+        "summaryText",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account profiles accessible strictly to the owning user."
+    },
+    "/predictions/{predictionId}": {
+      "schema": { "$ref": "#/entities/PredictionRecord" },
+      "description": "Heart disease prediction history records owned by individual users."
+    },
+    "/bulkUploads/{uploadId}": {
+      "schema": { "$ref": "#/entities/BulkUpload" },
+      "description": "Bulk upload batch metadata owned by individual users."
+    },
+    "/bulkUploads/{uploadId}/patients/{patientDocId}": {
+      "schema": { "$ref": "#/entities/BulkPatientPrediction" },
+      "description": "Individual patient predictions saved under each bulk upload batch."
+    }
+  }
+}

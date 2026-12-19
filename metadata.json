@@ -1,0 +1,6 @@
+{
+  "name": "CardioLens XAI",
+  "description": "AI-Based Heart Disease Risk Prediction and Explainable Decision Support System with SHAP interpretability.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
